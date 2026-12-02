@@ -547,10 +547,10 @@ LEFT JOIN pg_tab_bloat b ON c.reloid = b.table_oid) AS tabs,
   count(*) FILTER (WHERE state IS NULL), count(*) FILTER (WHERE leader_pid IS NOT NULL) ,
   count(*),   count(distinct backend_type)))
   FROM pg_get_activity) as sess,
-  (WITH curdb AS (SELECT 
-  CASE WHEN (SELECT COUNT(*) FROM pg_srvr) > 0 
-    THEN (SELECT trim(both '\"' from substring(connstr from '\"\w*\"')) "curdb" FROM pg_srvr WHERE connstr like '%to database%') ELSE (SELECT 'template1' "curdb")
-  END),
+  (WITH curdb AS ( SELECT COALESCE(
+   (SELECT trim(both '"' from substring(connstr from '"[^"]+"')) FROM pg_srvr  WHERE connstr LIKE '%to database%' LIMIT 1),
+   (SELECT trim(split_part(connstr, '|', 2)) FROM pg_srvr  WHERE connstr LIKE 'Database|%'  LIMIT 1),
+  'template1') curdb ),
   cts AS (SELECT COALESCE((SELECT COALESCE(collect_ts,(SELECT max(state_change) FROM pg_get_activity)) FROM pg_gather),current_timestamp) AS c_ts)
   SELECT to_jsonb(ROW(curdb,COALESCE(pg_get_db.stats_reset,:'reset_ts'),c_ts,days))
   FROM  curdb LEFT JOIN pg_get_db ON pg_get_db.datname=curdb.curdb
@@ -626,7 +626,7 @@ ver="33";
 //obj={};
 docurl="https://jobinau.github.io/pg_gather/";
 //Currently supported PostgreSQL versions, Extensions
-meta={"pgvers":["14.24","15.19","16.15","17.11","18.6"],"commonExtn":["plpgsql","pg_stat_statements","pg_repack"],"riskyExtn":["citus","tds_fdw","pglogical"]};
+meta={"pgvers":["15.20","16.16","17.12","18.7","19.0"],"commonExtn":["plpgsql","pg_stat_statements","pg_repack"],"riskyExtn":["citus","tds_fdw","pglogical"]};
 let eventMaps; //Global variable to hold wait event mappings
 //CONST Color map for all known wait event categories. Default is brown which is part of CSS
 let colorMaps = new Map([["Activity","#00EE00"],["BufferPin","#8B0000"],["Client","#999999"],["CPU","#00CC00"],["Extension","#6B4226"],["IO","#0000CC"],["IPC","#FF9900"],["LWLock","#8B0000"],["Lock","#FF0000"],["Timeout","#FF00FF"]]);
