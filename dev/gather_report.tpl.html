@@ -277,7 +277,9 @@ WHERE p.relkind = 'p' OR (p.relkind = 'r' AND p.inhrelid IS NOT NULL) --Eliminat
 GROUP BY p.relname, p.relkind;
 
 \pset tableattr 'id="IndInfo" class="thidden"'
-SELECT  ci.relname as "Index", concat(i.indexrelid,',',ci.reltablespace,',',indisvalid,',',array_to_string(ci.reloptions,';')), n.nsname "Schema", ct.relname AS "Table", am.amname as "Type",
+SELECT  ci.relname as "Index", concat(i.indexrelid,',',ci.reltablespace,',',indisvalid,',',array_to_string(ci.reloptions,';'),
+       ',',ci.relkind,',',pinh.inhparent,',',CASE WHEN ci.relkind = 'I' THEN COALESCE(kids.cnt,0) END,',',CASE WHEN ci.relkind = 'I' THEN COALESCE(parts.cnt,0) END),
+       n.nsname "Schema", ct.relname AS "Table", am.amname as "Type",
        i.indnatts "Cols",
        indisunique as "UK?", indisprimary as "PK?", numscans as "Scans", size,
        ROUND(sum(i.size) OVER (PARTITION BY i.indrelid) * 100.0 / nullif(r.rel_size,0)) "Ind/Tab%",
@@ -289,6 +291,9 @@ JOIN pg_get_class ci ON i.indexrelid = ci.reloid
 LEFT JOIN pg_get_ns n ON n.nsoid = ci.relnamespace
 LEFT JOIN pg_get_am am ON am.amoid = ci.relam
 LEFT JOIN pg_get_rel r ON r.relid = i.indrelid
+LEFT JOIN pg_get_inherits pinh ON pinh.inhrelid = i.indexrelid  --Parent index, if this index is attached to a partitioned index
+LEFT JOIN (SELECT inhparent, count(*) cnt FROM pg_get_inherits GROUP BY inhparent) kids ON kids.inhparent = i.indexrelid AND ci.relkind = 'I' --Attached child indexes
+LEFT JOIN (SELECT inhparent, count(*) cnt FROM pg_get_inherits GROUP BY inhparent) parts ON parts.inhparent = i.indrelid AND ci.relkind = 'I' --Partitions of the table
 ORDER BY size DESC LIMIT 10000;
 
 \pset tableattr 'id="params"'
@@ -1834,6 +1839,7 @@ function IndInfodtls(e){
   if (e.target.matches("tr td:first-child")){
   let o=tr.cells[1].innerText.split(",");
   //[0]=i.indexrelid [1]=ci.reltablespace [2]=indisvalid [3]=ci.reloptions (';' separated)
+  //[4]=ci.relkind (i=index, I=partitioned index) [5]=parent index OID, if attached [6]=attached child indexes (I only) [7]=partitions of the table (I only)
   let days=(obj.dbts.f4 < 1) ? 1 : obj.dbts.f4; //stats window in days. Also avoids division by zero
   let scans=Number(tr.cells[8].innerText);
   let size=Number(tr.cells[9].innerText);
@@ -2062,7 +2068,7 @@ tab.caption.innerHTML="<span>Indexes</span> in '" + obj.dbts.f1 + "' DB"
 trs=tab.rows;
 for (let tr of trs) {
   if (tr.rowIndex === 0) continue; //skip the header row
-  //hidden column : [0]=indexrelid [1]=reltablespace [2]=indisvalid [3]=reloptions
+  //hidden column : [0]=indexrelid [1]=reltablespace [2]=indisvalid [3]=reloptions [4]=relkind [5]=parent index OID [6]=attached children (I only) [7]=partitions of the table (I only)
   if (tr.cells[1].innerText.split(",")[2] == "f") { tr.cells[0].classList.add("high"); tr.cells[0].title="INVALID Index. Not usable by the planner, but still maintained on every write"; }
   if(tr.cells[8].innerText == 0) {tr.cells[8].classList.add("warn"); tr.cells[8].title="Unused Index"}
   tr.cells[9].title=bytesToSize(Number(tr.cells[9].innerText));
