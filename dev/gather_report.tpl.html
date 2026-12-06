@@ -20,6 +20,8 @@ ol { width: fit-content;}
 #cur { font: 5em arial; position: absolute; color:brown; animation: vanish 2s ease forwards; z-index: 3 }  /*sort indicator*/
 #dtls,#finditem,#paramtune,#menu { font-weight:initial;line-height:1.5em;position:absolute;background-color:#FAFFEA;border: 2px solid blue; border-radius: 5px; padding: 1em;box-shadow: 0px 20px 30px -10px grey; z-index: 2}
 #dtls { left:100%; top: 4%; width: max-content; max-width: 60vw; color: black; z-index: 4}
+#IndInfo tr.partidx td:first-child { font-style: italic }
+#IndInfo td[data-part]::after { content: "[" attr(data-part) "]"; display: block; font-size: 0.85em; color: #555; font-weight: normal }  /* Marker is CSS generated : stays out of innerText, so sorting, copy and pop-ups are not affected. Own line : does not widen the column */
 @keyframes vanish { from { opacity: 1;} to {opacity: 0;} }
 summary {  padding: 1rem; font: bold 1.2em arial;  cursor: pointer } 
 footer { text-align: center; padding: 3px; background-color:#d2f2ff}
@@ -1845,11 +1847,18 @@ function IndInfodtls(e){
   let size=Number(tr.cells[9].innerText);
   let fetch=Number(tr.cells[11].innerText);
   let pk=(tr.cells[7].innerText == "t"); let uk=(tr.cells[6].innerText == "t");
+  let isPart=(o[4] == "I"); //Partitioned index (holds no data itself)
+  let parent=""; //Name of the partitioned index this index is attached to, if any
+  if (o[5]) { let pr=[...tr.closest("table").rows].find(r => r.rowIndex > 0 && r.cells[1].innerText.split(",")[0] == o[5]); parent = pr ? pr.cells[0].innerText : "OID " + o[5]; }
   let str="<c>Schema : " + tr.cells[2].innerText + "</c><c>Table : " + tr.cells[3].innerText + "</c>";
   str += "<c>Access Method : " + (tr.cells[4].innerText.trim() || "Unknown") + "</c>";
   str += "<c>Columns : " + tr.cells[5].innerText + "</c>";
   str += pk ? "<c>Constraint : Primary Key</c>" : uk ? "<c>Constraint : Unique</c>" : "<c>Constraint : None (Non-unique)</c>";
-  if (o[2] == "f") str += "<c class=high>INVALID index. Not usable by the planner, but still maintained on every write</c>";
+  if (isPart) str += (o[7] == 0) ? "<c>Partitioned index : the table has no partitions yet</c>" : "<c>Partitioned index : " + o[6] + " of " + o[7] + " partitions have an attached index</c>";
+  if (parent) str += "<c>Partition index of : " + parent + "</c>";
+  if (o[2] == "f") str += isPart ? "<c class=high>INVALID partitioned index. Some partitions have no attached index</c>" : "<c class=high>INVALID index. Not usable by the planner, but still maintained on every write</c>";
+  if (isPart) str += "<c>Size, Scans, Last Use : not applicable. A partitioned index holds no data; its data is in the indexes of the partitions</c>";
+  else {
   str += "<c>Size : " + bytesToSize(size) + "</c>";
   if (tr.cells[10].innerText.trim().length > 0) str += "<c>All indexes of this table : " + tr.cells[10].innerText + "% of the table size</c>";
   str += "<c>Scans : " + formatNumber(scans) + " (" + Math.round(scans/days) + " / day)</c>";
@@ -1858,6 +1867,7 @@ function IndInfodtls(e){
     if (scans > 0 && fetch/scans >= 1) str += "<c>Blocks per Scan : " + Math.round(fetch/scans) + "</c>";
   }
   str += (tr.cells[13].innerText.trim().length > 0) ? "<c>Last Use : " + tr.cells[13].innerText + "</c>" : "<c>Last Use : Not recorded (never scanned since stats reset, or source is PG&lt;16)</c>";
+  }
   str += "<c>Rel.OID : " + o[0] + "</c>";
   if (o[1] == 1664) str += "<c>Tablespace : pg_global </c>";
   else if (o[1] < 16384) str += "<c>Tablespace : pg_default </c>";
@@ -1871,11 +1881,17 @@ function IndInfodtls(e){
   }
   //Recommendations
   let rec="";
-  if (o[2] == "f") rec += "<c>DROP and recreate this index. Generally a leftover of a failed CREATE INDEX CONCURRENTLY / REINDEX CONCURRENTLY</c>";
-  if (scans == 0 && !pk && !uk) {
+  if (isPart) { //Partitioned index : never scanned itself, so no "Unused" advice. Invalid means partitions are missing an attached index
+    if (o[2] == "f") rec += "<c>Do NOT drop and recreate. For each partition without an attached index, create (or find) a matching index on that partition and run<br>&nbsp;&nbsp;ALTER INDEX " + tr.cells[0].innerText + " ATTACH PARTITION &lt;partition_index&gt;;<br>The partitioned index becomes valid automatically once every partition has one attached</c>";
+  } else {
+  if (o[2] == "f") rec += parent ? "<c>Attached to partitioned index " + parent + ", so it cannot be dropped on its own. Rebuild it with REINDEX INDEX</c>"
+                                 : "<c>DROP and recreate this index. Generally a leftover of a failed CREATE INDEX CONCURRENTLY / REINDEX CONCURRENTLY</c>";
+  if (scans == 0 && !pk && !uk && parent) rec += "<c>Unused on this partition. It is attached to partitioned index " + parent + ", so it cannot be dropped on its own. Judge the partitioned index as a whole : other partitions may be using it</c>";
+  else if (scans == 0 && !pk && !uk) {
     rec += "<c>Unused index. DROP INDEX CONCURRENTLY reclaims " + bytesToSize(size) + " and removes its maintenance cost from every INSERT/UPDATE/DELETE</c>";
     if (days < 7) rec += "<c>Caution : statistics cover only " + days + " day(s). Confirm over a longer window before dropping</c>";
   } else if (scans == 0) rec += "<c>Unused, but backs a " + (pk ? "PRIMARY KEY" : "UNIQUE") + " constraint. Drop the constraint, not the index, if it is really not needed</c>";
+  }
   if (scans > 0 && fetch > 262144 && fetch/scans > 50) rec += "<c>Expensive index : " + Math.round(fetch/scans) + " blocks fetched per scan. Check selectivity and bloat</c>";
   if (rec.length > 0) str += "<br><b><u>RECOMMENDATIONS : </u></b>" + rec;
   return "<b>" + tr.cells[0].innerText + "</b>" + str;
@@ -2069,8 +2085,18 @@ trs=tab.rows;
 for (let tr of trs) {
   if (tr.rowIndex === 0) continue; //skip the header row
   //hidden column : [0]=indexrelid [1]=reltablespace [2]=indisvalid [3]=reloptions [4]=relkind [5]=parent index OID [6]=attached children (I only) [7]=partitions of the table (I only)
-  if (tr.cells[1].innerText.split(",")[2] == "f") { tr.cells[0].classList.add("high"); tr.cells[0].title="INVALID Index. Not usable by the planner, but still maintained on every write"; }
-  if(tr.cells[8].innerText == 0) {tr.cells[8].classList.add("warn"); tr.cells[8].title="Unused Index"}
+  let hc=tr.cells[1].innerText.split(",");
+  if (hc[4] == "I") { //Partitioned index : decided from relkind, so it is labelled even with zero attached children
+    tr.classList.add("partidx");
+    tr.cells[0].dataset.part = (hc[7] == 0) ? "partitioned : table has no partitions" : "partitioned : " + hc[6] + " of " + hc[7] + " attached";
+    tr.cells[0].title = (hc[7] == 0) ? "Partitioned index. The table has no partitions yet" : "Partitioned index. Holds no data itself; the data is in the indexes of its partitions (" + hc[6] + " of " + hc[7] + " attached)";
+    if (hc[2] == "f") { tr.cells[0].classList.add("high"); tr.cells[0].title = "INVALID partitioned index : only " + hc[6] + " of " + hc[7] + " partitions have an attached index.\nAttach the missing partition indexes. Do not drop it"; }
+    else if (Number(hc[6]) < Number(hc[7])) tr.cells[0].title += "\nValid, but not every partition has an attached index (partitions that are foreign tables cannot have one)";
+    //No "Unused" check : a partitioned index is never scanned itself, its scans are always 0
+  } else {
+    if (hc[2] == "f") { tr.cells[0].classList.add("high"); tr.cells[0].title="INVALID Index. Not usable by the planner, but still maintained on every write"; }
+    if(tr.cells[8].innerText == 0) {tr.cells[8].classList.add("warn"); tr.cells[8].title="Unused Index"}
+  }
   tr.cells[9].title=bytesToSize(Number(tr.cells[9].innerText));
   if(tr.cells[9].innerText > 2000000000) tr.cells[9].classList.add("lime");
   //Total size of all indexes of the table, as a percentage of the table
