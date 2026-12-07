@@ -21,7 +21,9 @@
 \echo #dtls,#finditem,#paramtune,#menu { font-weight:initial;line-height:1.5em;position:absolute;background-color:#FAFFEA;border: 2px solid blue; border-radius: 5px; padding: 1em;box-shadow: 0px 20px 30px -10px grey; z-index: 2}
 \echo #dtls { left:100%; top: 4%; width: max-content; max-width: 60vw; color: black; z-index: 4}
 \echo #IndInfo tr.partidx td:first-child { font-style: italic }
-\echo #IndInfo td[data-part]::after { content: "[" attr(data-part) "]"; display: block; font-size: 0.85em; color: #555; font-weight: normal }  /* Marker is CSS generated : stays out of innerText, so sorting, copy and pop-ups are not affected. Own line : does not widen the column */
+\echo #IndInfo td[data-part]::after { content: attr(data-tog) "[" attr(data-part) "]"; display: block; font-size: 0.85em; color: #555; font-weight: normal }  /* Marker is CSS generated : stays out of innerText, so sorting, copy and pop-ups are not affected. Own line : does not widen the column */
+\echo #IndInfo tr.idxparent td:first-child { cursor: pointer }  /* Partitioned index with partition indexes grouped under it : click to expand/collapse */
+\echo #IndInfo tr.idxchild td:not(.warn):not(.lime) { background-color: #f4f4f4 }  /* Partition index rows; keep the warn/lime highlights visible */
 \echo @keyframes vanish { from { opacity: 1;} to {opacity: 0;} }
 \echo summary {  padding: 1rem; font: bold 1.2em arial;  cursor: pointer } 
 \echo footer { text-align: center; padding: 3px; background-color:#d2f2ff}
@@ -1971,6 +1973,41 @@ LEFT JOIN pg_tab_bloat b ON c.reloid = b.table_oid) AS tabs,
 \echo     else if (tr.cells[12].innerText < 80 ) {tr.cells[12].classList.add("lime");tr.cells[12].title="Indexes with less cache hit can cause considerable I/O"; }
 \echo   }
 \echo }
+\echo rollupPartitionedIndexes(tab);
+\echo }
+\echo function rollupPartitionedIndexes(tab){
+\echo   const rows = Array.from(tab.rows).filter(tr => tr.rowIndex > 0);
+\echo   const byOid = {}, kids = {};
+\echo   rows.forEach(tr => { tr.dataset.oid = tr.cells[1].innerText.split(",")[0]; byOid[tr.dataset.oid] = tr; });
+\echo   rows.forEach(tr => { const p = tr.cells[1].innerText.split(",")[5]; if (p && byOid[p]) { tr.dataset.parent = p; (kids[p] = kids[p] || []).push(tr); } });
+\echo   const parents = Object.keys(kids);
+\echo   if (parents.length == 0) return; 
+\echo   const paint = (tr, open) => { tr.dataset.open = open ? "1" : ""; tr.cells[0].dataset.tog = (open ? "\u25BC " : "\u25B6 "); };
+\echo   const showKids = (p, visible) => kids[p].forEach(tr => { tr.style.display = visible ? "" : "none"; if (kids[tr.dataset.oid]) showKids(tr.dataset.oid, visible && tr.dataset.open == "1"); });
+\echo   const place = (p) => { let ref = byOid[p]; kids[p].forEach(tr => { ref.after(tr); ref = kids[tr.dataset.oid] ? place(tr.dataset.oid) : tr; }); return ref; };
+\echo   const depth = tr => { let d = 0; while (tr.dataset.parent) { d++; tr = byOid[tr.dataset.parent]; } return d; };
+\echo   const regroup = () => {
+\echo     Object.keys(kids).forEach(p => kids[p] = Array.from(tab.rows).filter(tr => tr.dataset.parent === p));
+\echo     parents.filter(p => !byOid[p].dataset.parent).forEach(place); 
+\echo   };
+\echo   let children = 0;
+\echo   parents.forEach(p => {
+\echo     const tr = byOid[p];
+\echo     tr.classList.add("idxparent");
+\echo     paint(tr, false);
+\echo     tr.cells[0].title += "\nClick to show / hide its " + nPartIdx(kids[p].length);
+\echo     tr.cells[0].addEventListener("click", e => {
+\echo       if (e.target !== e.currentTarget) return; 
+\echo       const open = tr.dataset.open != "1";
+\echo       paint(tr, open);
+\echo       showKids(p, open);
+\echo     });
+\echo     kids[p].forEach(c => { c.classList.add("idxchild"); c.style.display = "none"; c.cells[0].style.paddingLeft = (0.3 + 1.5 * depth(c)) + "em"; children++; });
+\echo   });
+\echo   regroup();
+\echo   const obs = new MutationObserver(() => { obs.disconnect(); regroup(); obs.takeRecords(); obs.observe(tab, {childList: true}); });
+\echo   obs.observe(tab, {childList: true});
+\echo   tab.caption.innerHTML += " &mdash; " + nPartIdx(children) + " grouped under " + parents.length + " partitioned index" + (parents.length == 1 ? "" : "es") + ". Click a \u25B6 index name to expand";
 \echo }
 \echo function checkdbtime(){
 \echo tab=document.getElementById("tblDBTime")

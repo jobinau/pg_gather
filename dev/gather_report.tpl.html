@@ -21,7 +21,9 @@ ol { width: fit-content;}
 #dtls,#finditem,#paramtune,#menu { font-weight:initial;line-height:1.5em;position:absolute;background-color:#FAFFEA;border: 2px solid blue; border-radius: 5px; padding: 1em;box-shadow: 0px 20px 30px -10px grey; z-index: 2}
 #dtls { left:100%; top: 4%; width: max-content; max-width: 60vw; color: black; z-index: 4}
 #IndInfo tr.partidx td:first-child { font-style: italic }
-#IndInfo td[data-part]::after { content: "[" attr(data-part) "]"; display: block; font-size: 0.85em; color: #555; font-weight: normal }  /* Marker is CSS generated : stays out of innerText, so sorting, copy and pop-ups are not affected. Own line : does not widen the column */
+#IndInfo td[data-part]::after { content: attr(data-tog) "[" attr(data-part) "]"; display: block; font-size: 0.85em; color: #555; font-weight: normal }  /* Marker is CSS generated : stays out of innerText, so sorting, copy and pop-ups are not affected. Own line : does not widen the column */
+#IndInfo tr.idxparent td:first-child { cursor: pointer }  /* Partitioned index with partition indexes grouped under it : click to expand/collapse */
+#IndInfo tr.idxchild td:not(.warn):not(.lime) { background-color: #f4f4f4 }  /* Partition index rows; keep the warn/lime highlights visible */
 @keyframes vanish { from { opacity: 1;} to {opacity: 0;} }
 summary {  padding: 1rem; font: bold 1.2em arial;  cursor: pointer } 
 footer { text-align: center; padding: 3px; background-color:#d2f2ff}
@@ -2151,6 +2153,55 @@ for (let tr of trs) {
     else if (tr.cells[12].innerText < 80 ) {tr.cells[12].classList.add("lime");tr.cells[12].title="Indexes with less cache hit can cause considerable I/O"; }
   }
 }
+rollupPartitionedIndexes(tab);
+}
+
+//Group the partition indexes under their partitioned index (relkind 'I') in the Indexes table, collapsed, with a click to expand.
+//The totals are already in the partitioned index row (computed in SQL), so nothing is summed here.
+//Rules this code depends on (see dev/IndexRollup.md) :
+// * the ▶/▼ marker is CSS generated (data-tog), never an element in the cell : the pop-up is found as cell.children[0]
+// * the sort handler re-appends every row to the table, scattering the groups : a MutationObserver re-groups them
+function rollupPartitionedIndexes(tab){
+  const rows = Array.from(tab.rows).filter(tr => tr.rowIndex > 0);
+  const byOid = {}, kids = {};
+  rows.forEach(tr => { tr.dataset.oid = tr.cells[1].innerText.split(",")[0]; byOid[tr.dataset.oid] = tr; });
+  rows.forEach(tr => { const p = tr.cells[1].innerText.split(",")[5]; if (p && byOid[p]) { tr.dataset.parent = p; (kids[p] = kids[p] || []).push(tr); } });
+  const parents = Object.keys(kids);
+  if (parents.length == 0) return;  //No partition index is attached to any partitioned index in this report
+
+  const paint = (tr, open) => { tr.dataset.open = open ? "1" : ""; tr.cells[0].dataset.tog = (open ? "\u25BC " : "\u25B6 "); };
+  //Show or hide the rows below a parent. A nested partitioned index shows its own children only if it is itself expanded
+  const showKids = (p, visible) => kids[p].forEach(tr => { tr.style.display = visible ? "" : "none"; if (kids[tr.dataset.oid]) showKids(tr.dataset.oid, visible && tr.dataset.open == "1"); });
+  //Place the children (in their current order) right after their parent, recursively. Returns the last row placed
+  const place = (p) => { let ref = byOid[p]; kids[p].forEach(tr => { ref.after(tr); ref = kids[tr.dataset.oid] ? place(tr.dataset.oid) : tr; }); return ref; };
+  const depth = tr => { let d = 0; while (tr.dataset.parent) { d++; tr = byOid[tr.dataset.parent]; } return d; };
+  const regroup = () => {
+    //Re-read the current order of every group, so that a sort also orders the rows inside each group
+    Object.keys(kids).forEach(p => kids[p] = Array.from(tab.rows).filter(tr => tr.dataset.parent === p));
+    parents.filter(p => !byOid[p].dataset.parent).forEach(place);  //Start from the top-level partitioned indexes
+  };
+
+  let children = 0;
+  parents.forEach(p => {
+    const tr = byOid[p];
+    tr.classList.add("idxparent");
+    paint(tr, false);
+    tr.cells[0].title += "\nClick to show / hide its " + nPartIdx(kids[p].length);
+    tr.cells[0].addEventListener("click", e => {
+      if (e.target !== e.currentTarget) return;  //A click inside the pop-up box is not a toggle
+      const open = tr.dataset.open != "1";
+      paint(tr, open);
+      showKids(p, open);
+    });
+    kids[p].forEach(c => { c.classList.add("idxchild"); c.style.display = "none"; c.cells[0].style.paddingLeft = (0.3 + 1.5 * depth(c)) + "em"; children++; });
+  });
+  regroup();
+
+  //The sort handler appends every row to the table in the new order. Re-group after it, without reacting to our own moves
+  const obs = new MutationObserver(() => { obs.disconnect(); regroup(); obs.takeRecords(); obs.observe(tab, {childList: true}); });
+  obs.observe(tab, {childList: true});
+
+  tab.caption.innerHTML += " &mdash; " + nPartIdx(children) + " grouped under " + parents.length + " partitioned index" + (parents.length == 1 ? "" : "es") + ". Click a \u25B6 index name to expand";
 }
 
 //database time draw graph
