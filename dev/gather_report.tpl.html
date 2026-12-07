@@ -602,14 +602,18 @@ LEFT JOIN pg_tab_bloat b ON c.reloid = b.table_oid) AS tabs,
    g AS (SELECT max(itr_max) gmax_itr FROM w)
   SELECT to_jsonb(ROW(SUM(((itr_max - itr_min)::float/gmax_itr)*2000 - cnt),max(gmax_itr),count(pid))) FROM w,g
    WHERE ((itr_max - itr_min)::float/gmax_itr)*2000 - cnt > 0) netdlay,
-   (SELECT to_jsonb(ROW(count(*) FILTER (WHERE indisvalid=false)
-   ,count(*) FILTER (WHERE numscans=0 AND tst.toastid IS NULL) --Unused Indexes of user tables
+   (SELECT to_jsonb(ROW(count(*) FILTER (WHERE indisvalid=false AND ci.relkind IS DISTINCT FROM 'I') --Invalid indexes (partitioned indexes are counted separately below)
+   ,count(*) FILTER (WHERE numscans=0 AND tst.toastid IS NULL AND ci.relkind IS DISTINCT FROM 'I') --Unused Indexes of user tables. A partitioned index is never scanned itself, so it is not counted
    ,count(*) FILTER (WHERE numscans=0 AND tst.toastid > 16384) --Unused TOAST index of user tables
-   ,count(*) FILTER (WHERE tst.toastid IS NULL) --TOTAL User/Regular indexes
+   ,count(*) FILTER (WHERE tst.toastid IS NULL AND ci.relkind IS DISTINCT FROM 'I') --TOTAL User/Regular indexes
    ,count(*) FILTER (WHERE tst.toastid > 16384) --TOTAL Toast Indexes
-   ,sum(size) FILTER (WHERE numscans=0)))
+   ,sum(size) FILTER (WHERE numscans=0)
+   ,count(*) FILTER (WHERE indisvalid=false AND ci.relkind = 'I') --Invalid partitioned indexes : some partitions have no attached index
+   ,count(*) FILTER (WHERE numscans=0 AND tst.toastid IS NULL AND ci.relkind IS DISTINCT FROM 'I' AND pinh.inhrelid IS NOT NULL))) --Unused indexes attached to a partitioned index. Cannot be dropped individually
     FROM pg_get_index i
     JOIN pg_get_class ct ON i.indrelid = ct.reloid
+    LEFT JOIN pg_get_class ci ON ci.reloid = i.indexrelid
+    LEFT JOIN pg_get_inherits pinh ON pinh.inhrelid = i.indexrelid
     LEFT JOIN pg_get_toast tst ON ct.reloid = tst.toastid) induse,
     (WITH pkuk AS (SELECT indrelid,bool_or(indisprimary) pk,bool_or(indisunique) uk FROM pg_get_index GROUP BY indrelid)
     SELECT to_jsonb(ROW(COUNT(*) FILTER (WHERE pkuk.pk IS NULL OR NOT pkuk.pk), COUNT(*) FILTER (WHERE pkuk.uk IS NULL OR NOT pkuk.uk)))
@@ -838,7 +842,8 @@ function checkfindings(){
     strfind += "</li>";
  }
  if (obj.induse.f1 > 0 ) strfind += "<li><b>"+ obj.induse.f1 +" Invalid Index(es)</b> found. Recreate or drop them. Refer <a href='"+ docurl +"InvalidIndexes.html'>Details</a></li>";
- if (obj.induse.f2 > 0 ) strfind += "<li><b>"+ obj.induse.f2 +" regular user indexes and " + obj.induse.f3 + " Toast Indexes are unused,</b> out of " + obj.induse.f4 + " user indexes and " + obj.induse.f5 + " Toast Indexes . Currently the unused indexes needs <b>additional "+ bytesToSize(obj.induse.f6) +" to cache</b>. <a href='"+ docurl +"unusedIndexes.html'>Details</a></li>";
+ if (obj.induse.f7 > 0 ) strfind += "<li><b>"+ obj.induse.f7 +" Invalid partitioned index(es)</b> found. Some partitions have no attached index. Attach the missing partition indexes, do not drop them. Refer <a href='"+ docurl +"InvalidIndexes.html'>Details</a></li>";
+ if (obj.induse.f2 > 0 ) strfind += "<li><b>"+ obj.induse.f2 +" regular user indexes and " + obj.induse.f3 + " Toast Indexes are unused,</b> " + (obj.induse.f8 > 0 ? "(" + obj.induse.f8 + " of them belong to partitioned indexes and cannot be dropped individually) " : "") + "out of " + obj.induse.f4 + " user indexes and " + obj.induse.f5 + " Toast Indexes . Currently the unused indexes needs <b>additional "+ bytesToSize(obj.induse.f6) +" to cache</b>. <a href='"+ docurl +"unusedIndexes.html'>Details</a></li>";
  if (obj.mxiddbs !== null) strfind += "<li> Multi Transaction ID age : <b>" + obj.mxiddbs.f2 + "</b> for databases  <b>" + obj.mxiddbs.f1 + "</b> <a href='"+ docurl +"mxid.html'>Details</a></li>"
  if (obj.clas.f1 > 0) strfind += "<li><b>"+ obj.clas.f1 +" Natively partitioned tables</b> found. Tables section could contain partitions</li>";
  if (obj.clas.f2 > 0) strfind += "<li><b>"+ obj.clas.f2 +" Unlogged tables found.</b> These tables and associated indexes are ephemeral. <a href='"+ docurl +"unloggedtables.html'>Details</a></li>";
