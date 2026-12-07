@@ -279,23 +279,29 @@ WHERE p.relkind = 'p' OR (p.relkind = 'r' AND p.inhrelid IS NOT NULL) --Eliminat
 GROUP BY p.relname, p.relkind;
 
 \pset tableattr 'id="IndInfo" class="thidden"'
---Partitioned indexes (relkind 'I') hold no data, so their size is 0. desc_size gives each of them the total size of all
---the indexes below it (recursive, for multi-level partitioning), so that it is placed near its data, not at the bottom.
---Every partitioned index row is kept; the LIMIT applies only to the regular indexes.
+--Partitioned indexes (relkind 'I') hold no data, so their own size and scans are 0. desc_size gives each of them the totals
+--of all the leaf indexes below it (recursive, for multi-level partitioning). The row shows these totals, and is placed by its
+--total size, near its data, not at the bottom. Every partitioned index row is kept; the LIMIT applies only to the regular indexes.
 WITH RECURSIVE dsc AS (
   SELECT h.inhparent AS top, h.inhrelid AS idx FROM pg_get_inherits h JOIN pg_get_class c ON c.reloid = h.inhparent AND c.relkind = 'I'
   UNION ALL
   SELECT d.top, h.inhrelid FROM dsc d JOIN pg_get_inherits h ON h.inhparent = d.idx
-), desc_size AS (SELECT d.top, sum(i.size) total FROM dsc d JOIN pg_get_index i ON i.indexrelid = d.idx GROUP BY d.top)
+), desc_size AS (SELECT d.top, sum(i.size) total, sum(i.numscans) scans, sum(c.blocks_fetched) fetched, sum(c.blocks_hit) hit, max(i.lastuse) lastuse,
+     count(*) leaves, count(*) FILTER (WHERE i.numscans = 0) unused
+   FROM dsc d JOIN pg_get_index i ON i.indexrelid = d.idx JOIN pg_get_class c ON c.reloid = d.idx AND c.relkind = 'i' GROUP BY d.top)
 SELECT "Index", "concat", "Schema", "Table", "Type", "Cols", "UK?", "PK?", "Scans", size, "Ind/Tab%", "Fetch", "C.Hit%", "Last Use" FROM (
 SELECT  ci.relname as "Index", concat(i.indexrelid,',',ci.reltablespace,',',indisvalid,',',array_to_string(ci.reloptions,';'),
-       ',',ci.relkind,',',pinh.inhparent,',',CASE WHEN ci.relkind = 'I' THEN COALESCE(kids.cnt,0) END,',',CASE WHEN ci.relkind = 'I' THEN COALESCE(parts.cnt,0) END) AS "concat",
+       ',',ci.relkind,',',pinh.inhparent,',',CASE WHEN ci.relkind = 'I' THEN COALESCE(kids.cnt,0) END,',',CASE WHEN ci.relkind = 'I' THEN COALESCE(parts.cnt,0) END,
+       ',',CASE WHEN ci.relkind = 'I' THEN COALESCE(ds.leaves,0) END,',',ds.unused) AS "concat",
        n.nsname "Schema", ct.relname AS "Table", am.amname as "Type",
        i.indnatts "Cols",
-       indisunique as "UK?", indisprimary as "PK?", numscans as "Scans", size,
+       indisunique as "UK?", indisprimary as "PK?",
+       CASE WHEN ci.relkind = 'I' THEN COALESCE(ds.scans,0) ELSE numscans END as "Scans", --Partitioned index : totals of its partition indexes
+       CASE WHEN ci.relkind = 'I' THEN COALESCE(ds.total,0) ELSE size END as size,
        ROUND(sum(i.size) OVER (PARTITION BY i.indrelid) * 100.0 / nullif(r.rel_size,0)) "Ind/Tab%",
-       ci.blocks_fetched "Fetch", ci.blocks_hit*100/nullif(ci.blocks_fetched,0) "C.Hit%",
-       to_char(i.lastuse,'YYYY-MM-DD HH24:MI:SS') "Last Use",
+       CASE WHEN ci.relkind = 'I' THEN ds.fetched ELSE ci.blocks_fetched END "Fetch",
+       CASE WHEN ci.relkind = 'I' THEN floor(ds.hit*100/nullif(ds.fetched,0)) ELSE ci.blocks_hit*100/nullif(ci.blocks_fetched,0) END "C.Hit%",
+       to_char(CASE WHEN ci.relkind = 'I' THEN ds.lastuse ELSE i.lastuse END,'YYYY-MM-DD HH24:MI:SS') "Last Use",
        ci.relkind = 'I' AS ispart, COALESCE(ds.total, i.size) AS sortsize,
        row_number() OVER (PARTITION BY ci.relkind = 'I' ORDER BY i.size DESC) AS rn
 FROM pg_get_index i
@@ -1719,6 +1725,7 @@ LEFT JOIN pg_tab_bloat b ON c.reloid = b.table_oid) AS tabs,
 \echo   }
 \echo   return td.tagName !== "TH" && [4, 5].includes(td.cellIndex) ? bytesToSize(td.innerText) + (td.title ? "<br>" + td.title : "") : "";
 \echo }
+\echo function nPartIdx(n){ return n + " partition index" + (n == 1 ? "" : "es"); }
 \echo function IndInfodtls(e){
 \echo   let td = e.target;
 \echo   let tr = td.parentNode;
@@ -1739,16 +1746,17 @@ LEFT JOIN pg_tab_bloat b ON c.reloid = b.table_oid) AS tabs,
 \echo   if (isPart) str += (o[7] == 0) ? "<c>Partitioned index : the table has no partitions yet</c>" : "<c>Partitioned index : " + o[6] + " of " + o[7] + " partitions have an attached index</c>";
 \echo   if (parent) str += "<c>Partition index of : " + parent + "</c>";
 \echo   if (o[2] == "f") str += isPart ? "<c class=high>INVALID partitioned index. Some partitions have no attached index</c>" : "<c class=high>INVALID index. Not usable by the planner, but still maintained on every write</c>";
-\echo   if (isPart) str += "<c>Size, Scans, Last Use : not applicable. A partitioned index holds no data; its data is in the indexes of the partitions</c>";
+\echo   let leaves=Number(o[8]), unusedLeaves=Number(o[9]);
+\echo   if (isPart && !(leaves > 0)) str += "<c>Size, Scans, Last Use : none. No partition index is attached yet</c>";
 \echo   else {
-\echo   str += "<c>Size : " + bytesToSize(size) + "</c>";
-\echo   if (tr.cells[10].innerText.trim().length > 0) str += "<c>All indexes of this table : " + tr.cells[10].innerText + "% of the table size</c>";
-\echo   str += "<c>Scans : " + formatNumber(scans) + " (" + Math.round(scans/days) + " / day)</c>";
+\echo   str += "<c>Size : " + bytesToSize(size) + (isPart ? " (total of its " + nPartIdx(leaves) + ")" : "") + "</c>";
+\echo   if (!isPart && tr.cells[10].innerText.trim().length > 0) str += "<c>All indexes of this table : " + tr.cells[10].innerText + "% of the table size</c>";
+\echo   str += "<c>Scans : " + formatNumber(scans) + " (" + Math.round(scans/days) + " / day)" + (isPart && unusedLeaves > 0 ? (unusedLeaves == leaves ? (leaves == 1 ? ". Unused on its only partition index" : ". Unused on all of its " + nPartIdx(leaves)) : ". Unused on " + unusedLeaves + " of its " + nPartIdx(leaves)) : "") + "</c>";
 \echo   if (fetch > 0) {
 \echo     str += "<c>Blocks Fetched : " + formatNumber(fetch) + " (" + bytesToSize(fetch*8192) + ")</c>";
 \echo     if (scans > 0 && fetch/scans >= 1) str += "<c>Blocks per Scan : " + Math.round(fetch/scans) + "</c>";
 \echo   }
-\echo   str += (tr.cells[13].innerText.trim().length > 0) ? "<c>Last Use : " + tr.cells[13].innerText + "</c>" : "<c>Last Use : Not recorded (never scanned since stats reset, or source is PG&lt;16)</c>";
+\echo   str += (tr.cells[13].innerText.trim().length > 0) ? "<c>Last Use" + (isPart ? " (latest of its partition indexes)" : "") + " : " + tr.cells[13].innerText + "</c>" : "<c>Last Use : Not recorded (never scanned since stats reset, or source is PG&lt;16)</c>";
 \echo   }
 \echo   str += "<c>Rel.OID : " + o[0] + "</c>";
 \echo   if (o[1] == 1664) str += "<c>Tablespace : pg_global </c>";
@@ -1763,6 +1771,11 @@ LEFT JOIN pg_tab_bloat b ON c.reloid = b.table_oid) AS tabs,
 \echo   }
 \echo   let rec="";
 \echo   if (isPart) {
+\echo     if (o[2] != "f" && leaves > 0 && scans == 0 && !pk && !uk) {
+\echo       rec += "<c>" + (leaves == 1 ? "Unused on its only partition index" : "Unused on all of its " + nPartIdx(leaves)) + ". DROP INDEX " + tr.cells[0].innerText + " removes it from every partition and reclaims " + bytesToSize(size) +
+\echo              ". DROP INDEX CONCURRENTLY is not supported for a partitioned index, and a plain DROP INDEX takes an ACCESS EXCLUSIVE lock on the table and its partitions : plan a quiet period</c>";
+\echo       if (days < 7) rec += "<c>Caution : statistics cover only " + days + " day(s). Confirm over a longer window before dropping</c>";
+\echo     } else if (o[2] != "f" && leaves > 0 && scans == 0) rec += "<c>Unused on all partitions, but backs a " + (pk ? "PRIMARY KEY" : "UNIQUE") + " constraint. Drop the constraint, not the index, if it is really not needed</c>";
 \echo     if (o[2] == "f") rec += "<c>Do NOT drop and recreate. For each partition without an attached index, create (or find) a matching index on that partition and run<br>&nbsp;&nbsp;ALTER INDEX " + tr.cells[0].innerText + " ATTACH PARTITION &lt;partition_index&gt;;<br>The partitioned index becomes valid automatically once every partition has one attached</c>";
 \echo   } else {
 \echo   if (o[2] == "f") rec += parent ? "<c>Attached to partitioned index " + parent + ", so it cannot be dropped on its own. Rebuild it with REINDEX INDEX</c>"
@@ -1935,11 +1948,17 @@ LEFT JOIN pg_tab_bloat b ON c.reloid = b.table_oid) AS tabs,
 \echo     tr.cells[0].title = (hc[7] == 0) ? "Partitioned index. The table has no partitions yet" : "Partitioned index. Holds no data itself; the data is in the indexes of its partitions (" + hc[6] + " of " + hc[7] + " attached)";
 \echo     if (hc[2] == "f") { tr.cells[0].classList.add("high"); tr.cells[0].title = "INVALID partitioned index : only " + hc[6] + " of " + hc[7] + " partitions have an attached index.\nAttach the missing partition indexes. Do not drop it"; }
 \echo     else if (Number(hc[6]) < Number(hc[7])) tr.cells[0].title += "\nValid, but not every partition has an attached index (partitions that are foreign tables cannot have one)";
+\echo     let leaves=Number(hc[8]), unused=Number(hc[9]);
+\echo     if (leaves > 0) {
+\echo       if (unused == leaves) { tr.cells[8].classList.add("warn"); tr.cells[8].title = (leaves == 1 ? "Unused on its only partition index" : "Unused on all " + nPartIdx(leaves)); }
+\echo       else tr.cells[8].title = "Total scans of its " + nPartIdx(leaves) + (unused > 0 ? ". Unused on " + unused + " of them" : "");
+\echo     }
 \echo   } else {
 \echo     if (hc[2] == "f") { tr.cells[0].classList.add("high"); tr.cells[0].title="INVALID Index. Not usable by the planner, but still maintained on every write"; }
 \echo     if(tr.cells[8].innerText == 0) {tr.cells[8].classList.add("warn"); tr.cells[8].title="Unused Index"}
 \echo   }
 \echo   tr.cells[9].title=bytesToSize(Number(tr.cells[9].innerText));
+\echo   if (hc[4] == "I" && hc[8] > 0) tr.cells[9].title += " : total of its " + nPartIdx(Number(hc[8]));
 \echo   if(tr.cells[9].innerText > 2000000000) tr.cells[9].classList.add("lime");
 \echo   if (tr.cells[10].innerText > 100) { tr.cells[10].classList.add("warn"); tr.cells[10].title="Indexes of this table occupy more space than the table itself. Review whether every index is required"; }
 \echo   else if (tr.cells[10].innerText > 50) { tr.cells[10].classList.add("lime"); tr.cells[10].title="Indexes of this table occupy " + tr.cells[10].innerText + "% of the table size"; }
