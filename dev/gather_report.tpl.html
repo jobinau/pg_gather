@@ -279,14 +279,25 @@ WHERE p.relkind = 'p' OR (p.relkind = 'r' AND p.inhrelid IS NOT NULL) --Eliminat
 GROUP BY p.relname, p.relkind;
 
 \pset tableattr 'id="IndInfo" class="thidden"'
+--Partitioned indexes (relkind 'I') hold no data, so their size is 0. desc_size gives each of them the total size of all
+--the indexes below it (recursive, for multi-level partitioning), so that it is placed near its data, not at the bottom.
+--Every partitioned index row is kept; the LIMIT applies only to the regular indexes.
+WITH RECURSIVE dsc AS (
+  SELECT h.inhparent AS top, h.inhrelid AS idx FROM pg_get_inherits h JOIN pg_get_class c ON c.reloid = h.inhparent AND c.relkind = 'I'
+  UNION ALL
+  SELECT d.top, h.inhrelid FROM dsc d JOIN pg_get_inherits h ON h.inhparent = d.idx
+), desc_size AS (SELECT d.top, sum(i.size) total FROM dsc d JOIN pg_get_index i ON i.indexrelid = d.idx GROUP BY d.top)
+SELECT "Index", "concat", "Schema", "Table", "Type", "Cols", "UK?", "PK?", "Scans", size, "Ind/Tab%", "Fetch", "C.Hit%", "Last Use" FROM (
 SELECT  ci.relname as "Index", concat(i.indexrelid,',',ci.reltablespace,',',indisvalid,',',array_to_string(ci.reloptions,';'),
-       ',',ci.relkind,',',pinh.inhparent,',',CASE WHEN ci.relkind = 'I' THEN COALESCE(kids.cnt,0) END,',',CASE WHEN ci.relkind = 'I' THEN COALESCE(parts.cnt,0) END),
+       ',',ci.relkind,',',pinh.inhparent,',',CASE WHEN ci.relkind = 'I' THEN COALESCE(kids.cnt,0) END,',',CASE WHEN ci.relkind = 'I' THEN COALESCE(parts.cnt,0) END) AS "concat",
        n.nsname "Schema", ct.relname AS "Table", am.amname as "Type",
        i.indnatts "Cols",
        indisunique as "UK?", indisprimary as "PK?", numscans as "Scans", size,
        ROUND(sum(i.size) OVER (PARTITION BY i.indrelid) * 100.0 / nullif(r.rel_size,0)) "Ind/Tab%",
        ci.blocks_fetched "Fetch", ci.blocks_hit*100/nullif(ci.blocks_fetched,0) "C.Hit%",
-       to_char(i.lastuse,'YYYY-MM-DD HH24:MI:SS') "Last Use"
+       to_char(i.lastuse,'YYYY-MM-DD HH24:MI:SS') "Last Use",
+       ci.relkind = 'I' AS ispart, COALESCE(ds.total, i.size) AS sortsize,
+       row_number() OVER (PARTITION BY ci.relkind = 'I' ORDER BY i.size DESC) AS rn
 FROM pg_get_index i
 JOIN pg_get_class ct on i.indrelid = ct.reloid and ct.relkind != 't'
 JOIN pg_get_class ci ON i.indexrelid = ci.reloid
@@ -296,7 +307,9 @@ LEFT JOIN pg_get_rel r ON r.relid = i.indrelid
 LEFT JOIN pg_get_inherits pinh ON pinh.inhrelid = i.indexrelid  --Parent index, if this index is attached to a partitioned index
 LEFT JOIN (SELECT inhparent, count(*) cnt FROM pg_get_inherits GROUP BY inhparent) kids ON kids.inhparent = i.indexrelid AND ci.relkind = 'I' --Attached child indexes
 LEFT JOIN (SELECT inhparent, count(*) cnt FROM pg_get_inherits GROUP BY inhparent) parts ON parts.inhparent = i.indrelid AND ci.relkind = 'I' --Partitions of the table
-ORDER BY size DESC LIMIT 10000;
+LEFT JOIN desc_size ds ON ds.top = i.indexrelid AND ci.relkind = 'I'
+) ind WHERE ispart OR rn <= 10000
+ORDER BY sortsize DESC, ispart DESC;  --On a tie, a partitioned index comes before its child
 
 \pset tableattr 'id="params"'
 WITH dset AS (
