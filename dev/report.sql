@@ -253,7 +253,7 @@ family_locks AS (
     GROUP BY p.reloid
 )
 SELECT  
-    COALESCE(n.nsname || '.', '') || p.relname "Partitioned Table", --Schema qualified, same name can exist in many schemas
+    COALESCE(n.nsname || '.', '') || p.relname "Partitioned Table", 
     CASE p.relkind 
         WHEN 'p' THEN 
             CONCAT(
@@ -279,7 +279,7 @@ LEFT JOIN pg_get_class c ON p.inhrelid = c.reloid
 LEFT JOIN family_locks fl ON fl.reloid = p.reloid
 LEFT JOIN pg_get_ns n ON n.nsoid = p.relnamespace
 WHERE p.relkind = 'p' OR (p.relkind = 'r' AND p.inhrelid IS NOT NULL) --Eliminates standalone unpartitioned tables
-GROUP BY p.reloid, p.relname, p.relkind, n.nsname; --Group by OID : partitioned tables with the same name in different schemas must not be merged
+GROUP BY p.reloid, p.relname, p.relkind, n.nsname;
 
 \pset tableattr 'id="IndInfo" class="thidden"'
 --Partitioned indexes (relkind 'I') hold no data, so their own size and scans are 0. desc_size gives each of them the totals
@@ -1718,7 +1718,7 @@ LEFT JOIN pg_tab_bloat b ON c.reloid = b.table_oid) AS tabs,
 \echo   if (!tr) return "";
 \echo   if (td.matches("tr td:first-child")) {
 \echo     const [poid, defPart, defCnt, pids] = tr.cells[1].innerText.split(",");
-\echo     const defRows = Number(defCnt);  // 3rd field is the n_live_tup of the default partition, 2nd is its name
+\echo     const defRows = Number(defCnt);
 \echo     return [
 \echo       poid && ("<c>Parent OID: " + poid + "</c>"),
 \echo       defPart ? ("<c>Default Partition : " + defPart + "</c>") : (Number(tr.cells[3].innerText) > 0 ? "<c class=lime>No Default Partition Found</c>" : ""),
