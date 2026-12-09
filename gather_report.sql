@@ -238,7 +238,7 @@ ORDER BY r.tab_ind_size DESC LIMIT 10000;
 \pset tableattr 'id="tabPart" class="thidden"'
 WITH ptables AS ( 
     -- Added p.reloid to easily track parent tables across joins
-    SELECT p.relname, p.relkind, p.reloid, i.inhparent, i.inhrelid
+    SELECT p.relname, p.relkind, p.reloid, p.relnamespace, i.inhparent, i.inhrelid
     FROM pg_get_class p 
     LEFT JOIN pg_get_inherits i ON i.inhparent = p.reloid
     WHERE p.relkind IN ('p', 'r')
@@ -253,7 +253,7 @@ family_locks AS (
     GROUP BY p.reloid
 )
 SELECT  
-    p.relname "Partitioned Table", 
+    COALESCE(n.nsname || '.', '') || p.relname "Partitioned Table", --Schema qualified, same name can exist in many schemas
     CASE p.relkind 
         WHEN 'p' THEN 
             CONCAT(
@@ -277,8 +277,9 @@ FROM ptables p
 LEFT JOIN pg_get_rel r ON p.inhrelid = r.relid
 LEFT JOIN pg_get_class c ON p.inhrelid = c.reloid
 LEFT JOIN family_locks fl ON fl.reloid = p.reloid
+LEFT JOIN pg_get_ns n ON n.nsoid = p.relnamespace
 WHERE p.relkind = 'p' OR (p.relkind = 'r' AND p.inhrelid IS NOT NULL) --Eliminates standalone unpartitioned tables
-GROUP BY p.relname, p.relkind;
+GROUP BY p.reloid, p.relname, p.relkind, n.nsname; --Group by OID : partitioned tables with the same name in different schemas must not be merged
 
 \pset tableattr 'id="IndInfo" class="thidden"'
 --Partitioned indexes (relkind 'I') hold no data, so their own size and scans are 0. desc_size gives each of them the totals
@@ -1716,12 +1717,12 @@ LEFT JOIN pg_tab_bloat b ON c.reloid = b.table_oid) AS tabs,
 \echo   const td = e.target, tr = td.closest("tr");
 \echo   if (!tr) return "";
 \echo   if (td.matches("tr td:first-child")) {
-\echo     const [poid, defPart, , pids] = tr.cells[1].innerText.split(",");
-\echo     const defRows = Number(defPart);
+\echo     const [poid, defPart, defCnt, pids] = tr.cells[1].innerText.split(",");
+\echo     const defRows = Number(defCnt);  // 3rd field is the n_live_tup of the default partition, 2nd is its name
 \echo     return [
 \echo       poid && ("<c>Parent OID: " + poid + "</c>"),
 \echo       defPart ? ("<c>Default Partition : " + defPart + "</c>") : (Number(tr.cells[3].innerText) > 0 ? "<c class=lime>No Default Partition Found</c>" : ""),
-\echo       defRows > 1 && ("<c class=warn>" + defPart + " rows/tuples in the default partition</c>"),
+\echo       defRows > 1 && ("<c class=warn>" + defRows + " rows/tuples in the default partition</c>"),
 \echo       pids?.trim() && ("<c>" + pids.split(";").filter(x => x.trim()).length + " Pids : " + pids + "</c>")
 \echo     ].filter(Boolean).join("");
 \echo   }
