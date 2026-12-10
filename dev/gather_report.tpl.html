@@ -253,7 +253,7 @@ family_locks AS (
     GROUP BY p.reloid
 )
 SELECT  
-    COALESCE(n.nsname || '.', '') || p.relname "Partitioned Table", 
+    p.relname "Partitioned Table", 
     CASE p.relkind 
         WHEN 'p' THEN 
             CONCAT(
@@ -265,6 +265,7 @@ SELECT
         ELSE 
             CONCAT(any_value(p.reloid),',,,', any_value(fl.pidlist))
     END "Default Partition Name, Count",
+    n.nsname "Schema",
     CASE p.relkind 
         WHEN 'p' THEN 'Native-Declarative' 
         ELSE 'Inheritance' 
@@ -1582,14 +1583,14 @@ function checktabPart(){ //check partitioned tables
   tab.caption.innerHTML="<span>Partitioned Tables</span> in '" + obj.dbts.f1 + "' DB";
   if (tab.rows.length < 2){ tab.tBodies[0].innerHTML="No Partitioned tables found."; return;}
   const trs=tab.rows
-  setheadtip(trs[0],["Partitioned Table Name","","Type of Partitioning (Declerative vs Inheritance)","No. of Partitions","Total Table Size","Total Index Size","Precentate of fetches coming from a single partition (bigger the better)"]);
+  setheadtip(trs[0],["Partitioned Table Name","","Schema / Namespace of the Partitioned Table","Type of Partitioning (Declerative vs Inheritance)","No. of Partitions","Total Table Size","Total Index Size","Precentate of fetches coming from a single partition (bigger the better)"]);
   const len=trs.length;
   if (len > 4) strfind += "<li><b>"+ (len-1).toString() +" Partitioned Tables found.</b> Please check the partitioning strategy and its effectiveness. <a href='"+ docurl +"partition.html'>Details</a></li>"
   for(var i=1;i<len;i++){
     tr=trs[i];
-    if (tr.cells[3].innerText > 16 ) { tr.cells[3].classList.add("lime"); tr.cells[3].title = "Ensure proper partition pruning in SQL statements"; 
-    } else if (tr.cells[3].innerText == 0 ) { tr.cells[3].classList.add("warn"); tr.cells[3].title = "No Partitions found"; }
-    if (tr.cells[4].innerText/tr.cells[3].innerText > 5368709120) { tr.cells[4].classList.add("warn"); tr.cells[4].title = "Average per partition size is :" + bytesToSize(tr.cells[4].innerText/tr.cells[3].innerText) ; }
+    if (tr.cells[4].innerText > 16 ) { tr.cells[4].classList.add("lime"); tr.cells[4].title = "Ensure proper partition pruning in SQL statements"; 
+    } else if (tr.cells[4].innerText == 0 ) { tr.cells[4].classList.add("warn"); tr.cells[4].title = "No Partitions found"; }
+    if (tr.cells[5].innerText/tr.cells[4].innerText > 5368709120) { tr.cells[5].classList.add("warn"); tr.cells[5].title = "Average per partition size is :" + bytesToSize(tr.cells[5].innerText/tr.cells[4].innerText) ; }
   }
 }
 
@@ -1852,13 +1853,13 @@ function tabPartdtls(e) {
 
     return [
       poid && ("<c>Parent OID: " + poid + "</c>"),
-      defPart ? ("<c>Default Partition : " + defPart + "</c>") : (Number(tr.cells[3].innerText) > 0 ? "<c class=lime>No Default Partition Found</c>" : ""),
+      defPart ? ("<c>Default Partition : " + defPart + "</c>") : (Number(tr.cells[4].innerText) > 0 ? "<c class=lime>No Default Partition Found</c>" : ""),
       defRows > 1 && ("<c class=warn>" + defRows + " rows/tuples in the default partition</c>"),
       pids?.trim() && ("<c>" + pids.split(";").filter(x => x.trim()).length + " Pids : " + pids + "</c>")
     ].filter(Boolean).join("");
   }
 
-  return td.tagName !== "TH" && [4, 5].includes(td.cellIndex) ? bytesToSize(td.innerText) + (td.title ? "<br>" + td.title : "") : "";
+  return td.tagName !== "TH" && [5, 6].includes(td.cellIndex) ? bytesToSize(td.innerText) + (td.title ? "<br>" + td.title : "") : "";
 }
 
 //"1 partition index" / "3 partition indexes". Used for partitioned index totals in the Indexes section

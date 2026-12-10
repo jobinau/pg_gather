@@ -253,7 +253,7 @@ family_locks AS (
     GROUP BY p.reloid
 )
 SELECT  
-    COALESCE(n.nsname || '.', '') || p.relname "Partitioned Table", 
+    p.relname "Partitioned Table", 
     CASE p.relkind 
         WHEN 'p' THEN 
             CONCAT(
@@ -265,6 +265,7 @@ SELECT
         ELSE 
             CONCAT(any_value(p.reloid),',,,', any_value(fl.pidlist))
     END "Default Partition Name, Count",
+    n.nsname "Schema",
     CASE p.relkind 
         WHEN 'p' THEN 'Native-Declarative' 
         ELSE 'Inheritance' 
@@ -650,7 +651,7 @@ LEFT JOIN pg_tab_bloat b ON c.reloid = b.table_oid) AS tabs,
     FROM pidlocks, param,fastpath) locks
 ) r;
 
-\echo ver="33";
+\echo ver="34";
 \echo docurl="https://jobinau.github.io/pg_gather/";
 \echo meta={"pgvers":["15.20","16.16","17.12","18.7","19.0"],"commonExtn":["plpgsql","pg_stat_statements","pg_repack"],"riskyExtn":["citus","tds_fdw","pglogical"]};
 \echo let eventMaps;
@@ -1487,14 +1488,14 @@ LEFT JOIN pg_tab_bloat b ON c.reloid = b.table_oid) AS tabs,
 \echo   tab.caption.innerHTML="<span>Partitioned Tables</span> in '" + obj.dbts.f1 + "' DB";
 \echo   if (tab.rows.length < 2){ tab.tBodies[0].innerHTML="No Partitioned tables found."; return;}
 \echo   const trs=tab.rows
-\echo   setheadtip(trs[0],["Partitioned Table Name","","Type of Partitioning (Declerative vs Inheritance)","No. of Partitions","Total Table Size","Total Index Size","Precentate of fetches coming from a single partition (bigger the better)"]);
+\echo   setheadtip(trs[0],["Partitioned Table Name","","Schema / Namespace of the Partitioned Table","Type of Partitioning (Declerative vs Inheritance)","No. of Partitions","Total Table Size","Total Index Size","Precentate of fetches coming from a single partition (bigger the better)"]);
 \echo   const len=trs.length;
 \echo   if (len > 4) strfind += "<li><b>"+ (len-1).toString() +" Partitioned Tables found.</b> Please check the partitioning strategy and its effectiveness. <a href='"+ docurl +"partition.html'>Details</a></li>"
 \echo   for(var i=1;i<len;i++){
 \echo     tr=trs[i];
-\echo     if (tr.cells[3].innerText > 16 ) { tr.cells[3].classList.add("lime"); tr.cells[3].title = "Ensure proper partition pruning in SQL statements"; 
-\echo     } else if (tr.cells[3].innerText == 0 ) { tr.cells[3].classList.add("warn"); tr.cells[3].title = "No Partitions found"; }
-\echo     if (tr.cells[4].innerText/tr.cells[3].innerText > 5368709120) { tr.cells[4].classList.add("warn"); tr.cells[4].title = "Average per partition size is :" + bytesToSize(tr.cells[4].innerText/tr.cells[3].innerText) ; }
+\echo     if (tr.cells[4].innerText > 16 ) { tr.cells[4].classList.add("lime"); tr.cells[4].title = "Ensure proper partition pruning in SQL statements"; 
+\echo     } else if (tr.cells[4].innerText == 0 ) { tr.cells[4].classList.add("warn"); tr.cells[4].title = "No Partitions found"; }
+\echo     if (tr.cells[5].innerText/tr.cells[4].innerText > 5368709120) { tr.cells[5].classList.add("warn"); tr.cells[5].title = "Average per partition size is :" + bytesToSize(tr.cells[5].innerText/tr.cells[4].innerText) ; }
 \echo   }
 \echo }
 \echo function checkdbs(){
@@ -1721,12 +1722,12 @@ LEFT JOIN pg_tab_bloat b ON c.reloid = b.table_oid) AS tabs,
 \echo     const defRows = Number(defCnt);
 \echo     return [
 \echo       poid && ("<c>Parent OID: " + poid + "</c>"),
-\echo       defPart ? ("<c>Default Partition : " + defPart + "</c>") : (Number(tr.cells[3].innerText) > 0 ? "<c class=lime>No Default Partition Found</c>" : ""),
+\echo       defPart ? ("<c>Default Partition : " + defPart + "</c>") : (Number(tr.cells[4].innerText) > 0 ? "<c class=lime>No Default Partition Found</c>" : ""),
 \echo       defRows > 1 && ("<c class=warn>" + defRows + " rows/tuples in the default partition</c>"),
 \echo       pids?.trim() && ("<c>" + pids.split(";").filter(x => x.trim()).length + " Pids : " + pids + "</c>")
 \echo     ].filter(Boolean).join("");
 \echo   }
-\echo   return td.tagName !== "TH" && [4, 5].includes(td.cellIndex) ? bytesToSize(td.innerText) + (td.title ? "<br>" + td.title : "") : "";
+\echo   return td.tagName !== "TH" && [5, 6].includes(td.cellIndex) ? bytesToSize(td.innerText) + (td.title ? "<br>" + td.title : "") : "";
 \echo }
 \echo function nPartIdx(n){ return n + " partition index" + (n == 1 ? "" : "es"); }
 \echo function IndInfodtls(e){
