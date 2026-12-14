@@ -39,11 +39,10 @@ This is why we recommend `huge_pages = on`: a failed startup is easy to notice a
 The reverse also matters: when `shared_buffers` is reduced, reduce the Hugepages as well. Otherwise the excess reserved memory is wasted.
 
 ### Steps to change shared_buffers safely
-1. Find the number of Hugepages needed for the new `shared_buffers` (PostgreSQL 15 and above). Run this with the new value in the configuration, while the server is **stopped**:
+1. Calculate the number of Hugepages needed for the new `shared_buffers`. Please refer [Calculating the number of Hugepages required](huge_pages.md#calculating-the-number-of-hugepages-required) for the detailed steps. On PostgreSQL 15 and above, the quickest way is to run this with the new value in the configuration, while the server is **stopped**:
    ```
    postgres -D $PGDATA -C shared_memory_size_in_huge_pages
    ```
-   On older versions, calculate it manually: total shared memory (slightly more than `shared_buffers`) divided by the Hugepage size (`Hugepagesize` in `/proc/meminfo`, usually 2MB). Keep a small margin.
 2. Update the Hugepage count at the OS level and make it persistent, for example in `/etc/sysctl.conf` or a file under `/etc/sysctl.d/`:
    ```
    vm.nr_hugepages = 8500
