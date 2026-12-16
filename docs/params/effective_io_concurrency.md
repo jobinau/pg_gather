@@ -5,6 +5,7 @@ Instead of reading one data block, waiting for it, and then asking for the next 
 Modern storage (SSD/NVMe, SAN, Cloud block storage) is designed to serve many requests in parallel. A single request at a time leaves most of that capacity unused.
 
 ## Where it is used
+
 | PostgreSQL Version | Operations using `effective_io_concurrency` |
 |---|---|
 | 10 to 12 | Bitmap Heap Scans. Value was interpreted as "number of disks (spindles)" and converted internally using a formula |
