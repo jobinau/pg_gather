@@ -1156,7 +1156,23 @@ var paramDespatch = {
       param["suggest"] = "lz4";
      }
   },
-  effective_cache_size: function(rowref){ val=rowref.cells[1]; val.classList.add("lime"); val.title=bytesToSize(val.innerText*8192,1024); }, 
+  effective_cache_size: function(rowref){ val=rowref.cells[1]; val.classList.add("lime"); val.title=bytesToSize(val.innerText*8192,1024); },
+  effective_io_concurrency: function(rowref){
+    val=rowref.cells[1];
+    let param = params.find(p => p.param === "effective_io_concurrency");
+    let strg = document.getElementById("strg").value;
+    let cur = parseInt(val.innerText);
+    val.classList.remove("warn","lime");  //Re-evaluated when the storage type is changed
+    let sugg = { ssd: 200, san: 300, mag: 2 }[strg] ?? 2;  //Number of concurrent I/O the storage can handle. Magnetic : No. of spindles
+    let lowLimit = { ssd: 100, san: 100, mag: 2 }[strg] ?? 2;  //Below this, Prefetching is not effective for the selected storage
+    if (cur == 0){
+      val.classList.add("warn"); val.title="Prefetching (asynchronous I/O) is disabled. Unless the platform lacks posix_fadvise() support, consider enabling it";
+      param["suggest"] = sugg;
+    } else if (cur < lowLimit){
+      val.classList.add("warn"); val.title="Too low for the selected storage (" + strg + "). Bitmap heap scans and read streams cannot issue enough concurrent I/O requests";
+      param["suggest"] = sugg;
+    } else { val.classList.add("lime"); delete param["suggest"]; }
+  },
   huge_pages: function(rowref){ 
     val=rowref.cells[1]; 
     if (val.innerText != "on" ) {
